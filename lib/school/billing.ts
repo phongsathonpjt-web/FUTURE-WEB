@@ -7,6 +7,18 @@ export function validDate(value:string) {
   return value
 }
 export function atomic<T>(db:Db, run:()=>T):T {
+  if(db.isTransaction){
+    db.exec('SAVEPOINT school_change')
+    try {
+      const result=run()
+      db.exec('RELEASE school_change')
+      return result
+    } catch(error) {
+      db.exec('ROLLBACK TO school_change')
+      db.exec('RELEASE school_change')
+      throw error
+    }
+  }
   db.exec('BEGIN IMMEDIATE')
   try { const value=run(); db.exec('COMMIT'); return value }
   catch(error) { db.exec('ROLLBACK'); throw error }
@@ -43,6 +55,11 @@ export function addCourse(db:Db,c:{name:string,subject:string,hours:number,price
   return Number(db.prepare('INSERT INTO school_courses(name,subject,hours,price,days,start,finish) VALUES(?,?,?,?,?,?,?)').run(c.name,c.subject,c.hours,amount(c.price),c.days,c.start||null,c.finish||null).lastInsertRowid)
 }
 type BillInput={person:number,courses:number[],date:string,request:string,books?:number,discount?:number,appointment?:number,terms?:Record<number,{hours:number,price:number,discount:number}>,promotion?:number,replaces?:number,reason?:string,profile?:string}
+export function registrationFee(db:Db,person:number,date:string){
+  const history=db.prepare("SELECT COUNT(*) n, MAX(l.finish) last_end, COUNT(*)-COUNT(l.finish) open_courses FROM school_lines l JOIN school_bills b ON b.id=l.bill WHERE b.person=? AND b.status='paid'").get(person)!
+  const inactive=history.last_end && !Number(history.open_courses) && db.prepare("SELECT date(?, '+3 months')<=? yes").get(history.last_end,date)?.yes
+  return !Number(history.n)||inactive?40000:0
+}
 export function openBill(db:Db,b:BillInput) {
   return atomic(db,()=>{
     validDate(b.date)
@@ -62,10 +79,8 @@ export function openBill(db:Db,b:BillInput) {
       return {id,name:String(c.name),subject:String(c.subject),days:Number(c.days),start:c.start,finish:c.finish,...terms,net:terms.price-terms.discount}})
     const pendingFee=db.prepare("SELECT id FROM school_bills WHERE person=? AND entry_fee>0 AND status='open'").get(b.person)
     if(pendingFee)throw Error('มีค่าแรกเข้าในบิลรอชำระเดิม กรุณาตรวจบิลเดิมก่อน')
-    const history=db.prepare("SELECT COUNT(*) n, MAX(l.finish) last_end, COUNT(*)-COUNT(l.finish) open_courses FROM school_lines l JOIN school_bills b ON b.id=l.bill WHERE b.person=? AND b.status='paid'").get(b.person)!
-    const inactive=history.last_end && !Number(history.open_courses) && db.prepare("SELECT date(?, '+3 months')<=? yes").get(history.last_end,b.date)?.yes
-    const fee=!Number(history.n)||inactive?40000:0
-    let promoValue=0
+        const fee=registrationFee(db,b.person,b.date)
+let promoValue=0
     if(b.promotion){
       const promo=db.prepare('SELECT * FROM school_promotions WHERE id=? AND ? BETWEEN start AND finish').get(b.promotion,b.date)
       const used=db.prepare("SELECT COUNT(*) n FROM school_bill_meta m JOIN school_bills b ON b.id=m.bill WHERE m.promotion=? AND b.status!='cancelled'").get(b.promotion)!

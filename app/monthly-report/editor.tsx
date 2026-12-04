@@ -1,4 +1,6 @@
 'use client'
+import { Input as UiInput } from "@/components/ui/input"
+import { Button as UiButton } from "@/components/ui/button"
 import {useState,useRef} from 'react'
 import type {ReportRow} from '@/lib/school/inventory'
 import {submitReport} from './actions'
@@ -12,12 +14,12 @@ export function Editor({month,version,person,subject,initial,rows,levels}:{month
     {entries.map((r,i)=><fieldset key={r.id}><legend>บรรทัด {i+1}</legend>
       <input type="hidden" name="row" value={r.id}/>
       <label>ระดับเริ่มต้น<select name={'level-'+r.id} defaultValue={r.level}><option value="">เลือกระดับ</option>{levels.map(l=><option key={l}>{l}</option>)}</select></label>
-      <label>ผลการเรียน / ชุดสุดท้าย<input name={'result-'+r.id} defaultValue={r.result} maxLength={300}/></label>
-      <label>จำนวนชุด<input type="number" min="0" max="20" required name={'qty-'+r.id} defaultValue={r.qty??''}/></label>
-      <label>หมายเหตุ<input name={'note-'+r.id} defaultValue={r.note} maxLength={2000}/></label>
-      {entries.length>1&&<button type="button" onClick={()=>{markDirty();setEntries(entries.filter(e=>e.id!==r.id))}}>ลบบรรทัด</button>}
+      <label>ผลการเรียน / ชุดสุดท้าย<UiInput name={'result-'+r.id} defaultValue={r.result} maxLength={300}/></label>
+      <label>จำนวนชุด<UiInput type="number" min="0" max="20" required name={'qty-'+r.id} defaultValue={r.qty??''}/></label>
+      <label>หมายเหตุ<UiInput name={'note-'+r.id} defaultValue={r.note} maxLength={2000}/></label>
+      {entries.length>1&&<UiButton variant="outline" type="button" onClick={()=>{markDirty();setEntries(entries.filter(e=>e.id!==r.id))}}>ลบบรรทัด</UiButton>}
     </fieldset>)}
-    <button type="button" onClick={()=>{markDirty();setEntries([...entries,blank(crypto.randomUUID())])}}>เพิ่มบรรทัด</button>
-    <button>บันทึกร่างรายวิชา</button>
+    <UiButton variant="outline" type="button" onClick={()=>{markDirty();setEntries([...entries,blank(crypto.randomUUID())])}}>เพิ่มบรรทัด</UiButton>
+    <UiButton>บันทึกร่างรายวิชา</UiButton>
   </form>
 }

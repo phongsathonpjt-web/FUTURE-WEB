@@ -4,7 +4,7 @@ import { slotChoices } from '@/lib/school/lessons'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { requireMenu } from '@/lib/auth'
-import { voidPayment,addPromotion,cancelBill,reissue,addCourse,addPerson,atomic,openBill,receiveMoney,today,validDate } from '@/lib/school/billing'
+import { registrationFee,voidPayment,addPromotion,cancelBill,reissue,addCourse,addPerson,atomic,openBill,receiveMoney,today,validDate } from '@/lib/school/billing'
 import { schoolDb } from '@/lib/school/server'
 
 export async function saveSchool(menu:string,form:FormData) {
@@ -60,10 +60,25 @@ export async function saveSchool(menu:string,form:FormData) {
         if(str('appointment')&&!user.grants.includes('appointments'))throw Error('ไม่มีสิทธิ์เชื่อมโยงนัดทดสอบ')
         const courses=form.getAll('course').map(Number)
         const terms=Object.fromEntries(courses.map(id=>[id,{hours:Number(str('hours'+id)),price:money('price'+id),discount:money('discount'+id)}]))
-        const bill=openBill(db,{profile,terms,promotion:Number(str('promotion'))||undefined,replaces:Number(str('replaces'))||undefined,reason:str('reason'),person:Number(str('person')),courses,date:str('date')||today(),request:str('request'),books:money('books'),discount:money('discount'),appointment:Number(str('appointment'))||undefined})
-        next='/payments/invoice/'+bill.id
+        const result=atomic(db,()=>{const bill=openBill(db,{profile,terms,promotion:Number(str('promotion'))||undefined,replaces:Number(str('replaces'))||undefined,reason:str('reason'),person:Number(str('person')),courses,date:str('date')||today(),request:str('request'),books:money('books'),discount:money('discount'),appointment:Number(str('appointment'))||undefined})
+          const mode=str('mode')||'open'
+          if(str('reviewTotal')&&money('reviewTotal')!==bill.total)throw Error('ยอดบิลเปลี่ยน กรุณาตรวจรายการใหม่')
+          if(mode==='open')return '/payments/invoice/'+bill.id
+          if(!['full','deposit'].includes(mode))throw Error('กรุณาเลือกประเภทการรับชำระ')
+          const received=mode==='full'?bill.total:money('deposit')
+          if(mode==='deposit'&&received>=bill.total)throw Error('ยอดมัดจำต้องน้อยกว่ายอดสุทธิ')
+          if(money('reviewTotal')!==bill.total)throw Error('ยอดบิลเปลี่ยน กรุณาตรวจรายการใหม่')
+          const receipt=receiveMoney(db,{bill:bill.id,date:str('date'),amount:received,method:str('method'),request:'issue-'+str('request'),profile})
+          return '/payments/receipt/'+receipt.id
+        })
+        next=result
       }
     }
   }catch(e){ const message=e instanceof Error&&!/SQLITE|constraint|UNIQUE|FOREIGN KEY/i.test(e.message)?e.message:'ตรวจสอบข้อมูลแล้วลองอีกครั้ง';next='/'+menu+'?error='+encodeURIComponent(message) }
   revalidatePath('/'+menu);redirect(next)
+}
+
+export async function feeForPreview(person:number,date:string){
+  await requireMenu('payments')
+  return registrationFee(schoolDb(),person,validDate(date))
 }

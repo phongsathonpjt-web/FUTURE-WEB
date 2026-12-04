@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
-import { initSchool, addPerson, addCourse, openBill, receiveMoney, enrollmentHistory } from '../lib/school/billing.ts'
+import { initSchool, addPerson, addCourse, openBill, receiveMoney, enrollmentHistory, atomic } from '../lib/school/billing.ts'
 
 test('installments use one bill, settle all subjects together and keep one student identity', () => {
   const db = new DatabaseSync(':memory:')
@@ -38,5 +38,21 @@ test('student history uses the last subject, month-end and the new full payment 
     {day:'2025-01-01',state:'กำลังเรียน'},{day:'2025-04-01',state:'รอต่อคอร์ส'},
     {day:'2025-04-30',state:'พักการเรียน'},{day:'2025-05-05',state:'กำลังเรียน'},
   ])
+  db.close()
+})
+
+test('opening and settling from one dialog rolls back the invoice when the receipt fails', () => {
+  const db=new DatabaseSync(':memory:')
+  initSchool(db)
+  const person=addPerson(db,{name:'ทดสอบ',nickname:'ก',grade:'ป.1',guardian:'ก',phone:'000'})
+  const course=addCourse(db,{name:'ไทย',subject:'ภาษาไทย',hours:4,price:100000,days:60})
+  const input={person,courses:[course],date:'2025-12-01',request:'issue-invoice'}
+  assert.throws(()=>atomic(db,()=>{
+    const bill=openBill(db,input)
+    receiveMoney(db,{bill:bill.id,date:input.date,method:'transfer',amount:bill.total+1,request:'overpaid'})
+  }))
+  assert.equal(db.prepare('SELECT count(*) n FROM school_bills').get().n,0)
+  assert.equal(db.prepare('SELECT count(*) n FROM school_lines').get().n,0)
+  assert.equal(db.prepare('SELECT count(*) n FROM school_payments').get().n,0)
   db.close()
 })

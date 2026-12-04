@@ -9,6 +9,7 @@ export async function submitStock(data:FormData){
   initInventory(db)
   const month=monthKey(String(data.get('month'))),version=Number(data.get('version')),actor=user.id+' · '+user.name,task=data.get('task')
   const params=new URLSearchParams({month,subject:String(data.get('subject')??''),level:String(data.get('level')??'')})
+  if(['count','receive','report'].includes(String(data.get('tab'))))params.set('tab',String(data.get('tab')))
   try{
     if(task==='close')closeStock(db,month,version,actor)
     else if(task==='reopen')reopen(db,month,'stock',String(data.get('reason')??''),version,actor)

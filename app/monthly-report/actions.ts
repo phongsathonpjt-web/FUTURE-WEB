@@ -10,7 +10,7 @@ export async function submitReport(data:FormData){
   const db=schoolDb()
   initInventory(db)
   const month=monthKey(String(data.get('month'))),version=Number(data.get('version')),actor=user.id+' · '+user.name
-  const dest='/monthly-report?month='+month
+  const dest='/monthly-report?month='+month+(data.get('task')==='save'?'&person='+Number(data.get('person')):'')
   let message=''
   try{
     switch(data.get('task')){
