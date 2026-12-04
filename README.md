@@ -1,36 +1,45 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# FUTURE · ระบบบริหารโรงเรียน
 
-## Getting Started
+เว็บภาษาไทยบน Next.js และ SQLite สำหรับโรงเรียนสาขาเดียว ใช้ **Node.js 24.x** และ npm
 
-First, run the development server:
+## เตรียมเครื่องและสร้างผู้ดูแล
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+ติดตั้งจากโฟลเดอร์โครงการด้วย `npm ci` จากนั้นกำหนดตำแหน่งฐานข้อมูลให้ CLI เว็บ และงานเบื้องหลังใช้ไฟล์เดียวกัน ตัวอย่าง PowerShell บนเครื่องโรงเรียน
+
+```powershell
+$env:FUTURE_DB_PATH = 'D:\FUTURE-Data\school.sqlite'
+node scripts/create-admin.mjs school-admin
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+รันคำสั่งสร้างผู้ดูแลบนเครื่องเซิร์ฟเวอร์เมื่อฐานข้อมูลยังไม่มีบัญชี โปรแกรมสร้างรหัสผ่านสุ่มและแสดงครั้งเดียวในหน้าต่างคำสั่ง เก็บในตัวจัดการรหัสผ่าน หากจัดเตรียมรหัสผ่านผ่านระบบเก็บความลับไว้แล้ว ให้ส่งตัวแปรสภาพแวดล้อม `FUTURE_ADMIN_PASSWORD` ให้ CLI แล้วลบตัวแปรหลังใช้งาน ระบบไม่มีรหัสผ่านเริ่มต้นร่วมกันหรือหน้าสมัครบัญชีสาธารณะ ผู้ดูแลเพิ่มเจ้าหน้าที่และเลือกสิทธิ์ที่เมนู **ผู้ใช้และบทบาท**
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## เปิดใช้งาน
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+สำหรับพัฒนา รัน `npm run dev` แล้วเปิด [หน้าเข้าสู่ระบบ](http://localhost:3000/login) หากไม่ได้ตั้ง `FUTURE_DB_PATH` โปรแกรมใช้ `data/future.sqlite` ใต้โฟลเดอร์ที่รันคำสั่ง
 
-## Learn More
+สำหรับใช้งานจริง ให้ตั้ง `FUTURE_DB_PATH` เป็นพาธถาวรในค่าบริการของระบบปฏิบัติการ ให้สิทธิ์บัญชีบริการอ่านและเขียนทั้งโฟลเดอร์เพื่อให้ SQLite สร้างไฟล์ WAL และ SHM ได้ เก็บฐานข้อมูลบนดิสก์ภายในเครื่องหรือ persistent volume ที่อยู่ต่อเมื่ออัปเดตแอป รันเว็บเพียงหนึ่งอินสแตนซ์ เชื่อม reverse proxy ที่ให้บริการ HTTPS/TLS มายังพอร์ตภายใน เพราะคุกกี้เซสชันใน production กำหนด Secure
 
-To learn more about Next.js, take a look at the following resources:
+```powershell
+npm run build
+npm run start -- --hostname 127.0.0.1 --port 3000
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## ตรวจสอบ
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```powershell
+node --test --test-isolation=none tests/*.test.mjs
+npm run lint
+npm run build
+node scripts/check-access.mjs
+```
 
-## Deploy on Vercel
+การทดสอบ HTTP คำสั่งสุดท้ายเปิดเซิร์ฟเวอร์เฉพาะ loopback และใช้ฐานข้อมูลชั่วคราว ตรวจการเข้าสู่ระบบ หน้าแรกตามสิทธิ์ การบันทึกแบบฟอร์ม และการเพิกถอนเซสชัน
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## งานอัตโนมัติและข้อมูลในเครื่อง
+
+คำสั่ง `npm start` เปิดเว็บ production และงานหลังบ้านสองโปรเซสพร้อมกัน เครื่องต้องเปิดและรันคำสั่งนี้อยู่เพื่อให้ตัดชั่วโมงเวลา 00:05 ส่ง LINE เวลา 08:00 และสำรองข้อมูลเวลา 01:00 ตามเวลาไทย เมื่อเครื่องเปิดหลังเวลา งานจะตรวจรอบที่ค้าง ฐานข้อมูลเริ่มต้นอยู่ที่ `data/future.sqlite` และสำเนาอยู่ที่ `D:\FUTURE-Backups` ตั้งค่า `FUTURE_DB_PATH` และ `FUTURE_BACKUP_DIR` ได้ การเก็บบนดิสก์เดียวกันมีความเสี่ยงเสียทั้งสองชุด
+
+หากเปิดใช้ LINE ให้กำหนด `LINE_STAFF_GROUP_ID` และ `LINE_CHANNEL_ACCESS_TOKEN` ใน .env.local ของเครื่องโรงเรียน ปลายทางเป็นกลุ่มเจ้าหน้าที่เท่านั้น ระบบไม่ส่งรายละเอียดบิล ตรวจการเชื่อมต่อผ่านบัญชีทดสอบก่อนใช้กับกลุ่มจริง
+
+ทดสอบด้วย `npm test`, `npm run lint`, `npx tsc --noEmit`, `npm run build` และ `node scripts/check-access.mjs` หลัง build การตรวจ HTTP ใช้ฐานชั่วคราวและบัญชีทดสอบ

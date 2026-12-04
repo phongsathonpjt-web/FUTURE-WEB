@@ -1,0 +1,105 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {DatabaseSync} from 'node:sqlite'
+import {initSchool,addPerson,addCourse,openBill} from '../lib/school/billing.ts'
+import {saveHours,saveSlot,bookLesson,moveLessons,runDeductions,correctLesson,saveHoliday,digestText} from '../lib/school/lessons.ts'
+
+function fixture(){
+  const db=new DatabaseSync(':memory:')
+  initSchool(db)
+  const person=addPerson(db,{name:'สมชาย',nickname:'ชาย',phone:'111',grade:'ป.1',guardian:''})
+  const courses=['คณิต','ไทย'].map(subject=>addCourse(db,{name:subject,subject,price:300000,days:30,hours:3}))
+  openBill(db,{person,courses,date:'2025-12-01',request:'first'})
+  saveHours(db,1,'08:00','20:00',true)
+  saveSlot(db,{weekday:1,time:'16:00',hours:2,capacity:1})
+  return db
+}
+test('unpaid attendance, capacity, deductions and one combined renewal across both subjects',()=>{
+  const db=fixture()
+  const id=bookLesson(db,1,'2025-12-22','16:00')
+  assert.throws(()=>bookLesson(db,2,'2025-12-22','16:00'))
+  bookLesson(db,2,'2025-12-29','16:00')
+  for(let i=0;i<2;i++)runDeductions(db,'2025-12-30')
+  assert.deepEqual(db.prepare('select used from school_lines order by id').all().map(x=>x.used),[2,2,0,0])
+  assert.equal(db.prepare('select count(*) n from school_bills').get().n,2)
+  assert.equal(db.prepare('select student_no from school_people').get().student_no,null)
+  assert.ok(!digestText(db,'2025-12-30').includes('บิล'))
+  correctLesson(db,id,'cancelled','แก้วันเข้าเรียน')
+  assert.equal(db.prepare('select used from school_lines where id=1').get().used,0)
+  assert.equal(db.prepare('select start from school_lines where id=1').get().start,null)
+})
+test('holiday pushes a reservation across months, waiting frees its seat',()=>{
+  const db=fixture()
+  const id=bookLesson(db,1,'2025-12-29','16:00')
+  saveHoliday(db,'2025-12-29','ปิดปีใหม่')
+  assert.equal(db.prepare('select day from lessons where id=?').get(id).day,'2026-01-05')
+  moveLessons(db,id,'one',null,'','รอวันใหม่')
+  bookLesson(db,2,'2026-01-05','16:00')
+  assert.throws(()=>moveLessons(db,id,'one','2026-01-05','16:00','จัดใหม่'))
+})
+
+test('Bangkok clock gates the daily cut and sends the morning message once with stable retry identity',async()=>{
+  const {tick}=await import('../scripts/jobs.mjs')
+  const db=fixture()
+  bookLesson(db,1,'2025-12-22','16:00')
+  db.prepare("INSERT INTO school_appointments(person,day,slot,subjects,status,notes) VALUES(1,'2025-12-23','09:00','อังกฤษ','รอนัดทดสอบ','')").run()
+  const group='C'+'a'.repeat(32),messages=[],sender=async(to,text,key)=>messages.push({to,text,key})
+  await tick(db,new Date('2025-12-22T17:04:00Z'),group,sender)
+  assert.equal(db.prepare('select used from school_lines where id=1').get().used,0)
+  await tick(db,new Date('2025-12-22T17:05:00Z'),group,sender)
+  assert.equal(db.prepare('select used from school_lines where id=1').get().used,2)
+  assert.equal(messages.length,0)
+  const morning=new Date('2025-12-23T01:00:00Z')
+  let firstKey
+  await assert.rejects(tick(db,morning,group,async(to,text,key)=>{firstKey=key;throw Error('timeout')}))
+  await tick(db,morning,group,sender)
+  await tick(db,morning,group,sender)
+  assert.equal(messages.length,1)
+  assert.equal(messages[0].key,firstKey)
+  assert.match(messages[0].text,/นัดทดสอบวันนี้/)
+  assert.doesNotMatch(messages[0].text,/บิล/)
+})
+
+test('a matching manually created next round is reused, and cannot trigger another round until paid',async()=>{
+  const {receiveMoney}=await import('../lib/school/billing.ts')
+  const db=fixture()
+  receiveMoney(db,{bill:1,amount:640000,method:'cash',date:'2025-12-01',request:'paid-original'})
+  const manual=openBill(db,{person:1,courses:[2,1],date:'2025-12-10',request:'manual'})
+  bookLesson(db,1,'2025-12-22','16:00')
+  runDeductions(db,'2025-12-23')
+  assert.equal(db.prepare('SELECT renewal FROM school_renewals WHERE source=1').get().renewal,manual.id)
+  bookLesson(db,3,'2025-12-29','16:00')
+  runDeductions(db,'2025-12-30')
+  assert.equal(db.prepare('SELECT count(*) n FROM school_bills').get().n,2)
+  receiveMoney(db,{bill:manual.id,amount:manual.total,method:'cash',date:'2025-12-31',request:'paid-renewal'})
+  runDeductions(db,'2026-01-01')
+  runDeductions(db,'2026-01-01')
+  assert.equal(db.prepare('SELECT count(*) n FROM school_bills').get().n,3)
+})
+
+test('renewal snapshots contracted hours and individual discounts independent of future catalog prices',()=>{
+  const db=fixture()
+  db.prepare('UPDATE school_courses SET hours=9,price=1000000 WHERE id=1').run()
+  db.prepare('UPDATE school_line_prices SET price=290000,discount=10000 WHERE line=1').run()
+  bookLesson(db,1,'2025-12-22','16:00')
+  runDeductions(db,'2025-12-23')
+  const bill=db.prepare("SELECT * FROM school_bills WHERE request='auto-renew:1'").get()
+  assert.equal(bill.total,580000)
+  assert.equal(bill.discount,10000)
+  assert.equal(db.prepare('SELECT hours FROM school_lines WHERE bill=? AND course=1').get(bill.id).hours,3)
+  assert.equal(db.prepare("SELECT count(*) n FROM school_documents WHERE kind='invoice' AND source=?").get(bill.id).n,1)
+})
+
+test('recurring booking and slot moves are atomic and corrections recalculate the first attendance date',()=>{
+  const db=fixture()
+  db.prepare('UPDATE school_lines SET hours=6 WHERE id=1').run()
+  bookLesson(db,2,'2025-12-22','16:00')
+  assert.throws(()=>bookLesson(db,1,'2025-12-15','16:00',3))
+  assert.equal(db.prepare('SELECT count(*) n FROM lessons WHERE line=1').get().n,0)
+  const first=bookLesson(db,1,'2025-12-01','16:00',2)
+  runDeductions(db,'2025-12-09')
+  assert.equal(db.prepare('SELECT finish FROM school_lines WHERE id=1').get().finish,'2025-12-30')
+  correctLesson(db,first,'cancelled','วันที่ผิด')
+  const line=db.prepare('SELECT start,finish,used FROM school_lines WHERE id=1').get()
+  assert.deepEqual([line.start,line.finish,line.used],['2025-12-08','2026-01-06',2])
+})
