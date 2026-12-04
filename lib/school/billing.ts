@@ -174,14 +174,33 @@ export function voidPayment(db:Db,id:number,reason:string,actor:string){
     db.prepare("UPDATE school_bills SET status='open',paid_day=NULL WHERE id=?").run(r.bill)
   })
 }
-export function studentStatus(db:Db,person:number,day=today()){
-  const line=db.prepare("SELECT COUNT(*) n,MAX(l.finish) finish,COUNT(*)-COUNT(l.finish) ongoing FROM school_bills b JOIN school_lines l ON l.bill=b.id WHERE b.person=? AND b.status='paid'").get(person)!
-  if(!Number(line.n))return 'รอชำระครบ'
-  const state=db.prepare('SELECT state FROM school_person_state WHERE person=?').get(person)?.state
-  if(state==='paused')return 'พักการเรียน'
-  if(!Number(line.ongoing)&&String(line.finish)<day){
-    const end=db.prepare("SELECT date(?, 'start of month','+2 months','-1 day') last").get(line.finish)!.last
-    return String(end)>day?'รอต่อคอร์ส':'พักการเรียน'
+export function enrollmentHistory(db:Db,person:number,day=today()){
+  const courses=db.prepare(`
+    SELECT b.paid_day paid,l.finish FROM school_bills b JOIN school_lines l ON l.bill=b.id
+    WHERE b.person=? AND b.status='paid' AND b.paid_day<=? ORDER BY paid
+  `).all(person,day)
+  const changes=new Set<string>()
+  const periods=courses.map(course=>{
+    const paid=String(course.paid), finish=course.finish?String(course.finish):null
+    const pause=finish?String(db.prepare("SELECT date(?,'start of month','+2 months','-1 day') d").get(finish)!.d):null
+    changes.add(paid)
+    if(finish && pause){
+      changes.add(new Date(Date.parse(finish)+86400000).toISOString().slice(0,10))
+      changes.add(pause)
+    }
+    return {paid,finish,pause}
+  })
+  const events:{day:string,state:string}[]=[]
+  for(const date of [...changes].sort()){
+    if(date>day)break
+    const enrolled=periods.filter(term=>term.paid<=date)
+    if(!enrolled.length)continue
+    const state=enrolled.some(term=>!term.finish||term.finish>=date)?'กำลังเรียน':
+      enrolled.some(term=>term.pause && term.pause>date)?'รอต่อคอร์ส':'พักการเรียน'
+    if(events.at(-1)?.state!==state)events.push({day:date,state})
   }
-    return 'กำลังเรียน'
+  return events
+}
+export function studentStatus(db:Db,person:number,day=today()){
+  return enrollmentHistory(db,person,day).at(-1)?.state??'รอชำระครบ'
 }

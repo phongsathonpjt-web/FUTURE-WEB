@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
-import { initSchool, addPerson, addCourse, openBill, receiveMoney } from '../lib/school/billing.ts'
+import { initSchool, addPerson, addCourse, openBill, receiveMoney, enrollmentHistory } from '../lib/school/billing.ts'
 
 test('installments use one bill, settle all subjects together and keep one student identity', () => {
   const db = new DatabaseSync(':memory:')
@@ -21,5 +21,22 @@ test('installments use one bill, settle all subjects together and keep one stude
   assert.equal(db.prepare('select student_no from school_people').get().student_no,1)
   assert.equal(db.prepare('select count(*) n from school_lines').get().n,2)
   assert.throws(()=>receiveMoney(db,{...final,request:'new'}))
+  db.close()
+})
+
+test('student history uses the last subject, month-end and the new full payment date', () => {
+  const db=new DatabaseSync(':memory:')
+  initSchool(db)
+  const person=addPerson(db,{name:'ทดสอบ',phone:'000',nickname:'ก',grade:'ป.1',guardian:'ก'})
+  const course=addCourse(db,{name:'ไทย',subject:'ภาษาไทย',hours:4,price:100000,days:60})
+  for(const [date,finish] of [['2025-01-01','2025-02-28'],['2025-01-05','2025-03-31'],['2025-05-05','2025-06-15']]){
+    const bill=openBill(db,{person,courses:[course],date,request:'bill-'+date})
+    receiveMoney(db,{bill:bill.id,amount:bill.total,date,method:'cash',request:'payment-'+date})
+    db.prepare('UPDATE school_lines SET finish=? WHERE bill=?').run(finish,bill.id)
+  }
+  assert.deepEqual(enrollmentHistory(db,person,'2025-05-07'),[
+    {day:'2025-01-01',state:'กำลังเรียน'},{day:'2025-04-01',state:'รอต่อคอร์ส'},
+    {day:'2025-04-30',state:'พักการเรียน'},{day:'2025-05-05',state:'กำลังเรียน'},
+  ])
   db.close()
 })
